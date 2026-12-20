@@ -1,0 +1,79 @@
+name: 배틀아일랜즈 매일 12시 FCM 푸시
+
+# 매일 12:00 KST(= 03:00 UTC)에 FCM 토픽 battle_islands_daily_lunch 로 점심 알림을 보낸다.
+# GitHub 예약 실행은 몇 분에서 수십 분 늦어질 수 있다.
+# 인증은 서비스 계정 키 없이 GitHub OIDC -> Google Workload Identity 연동을 쓴다(무료).
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'true면 실제 발송 없이 검증만 한다'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: battle-islands-daily-lunch
+  cancel-in-progress: false
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Google Cloud 인증 (OIDC)
+        uses: google-github-actions/auth@v2
+        with:
+          project_id: battle-islands-280805
+          workload_identity_provider: projects/549564569929/locations/global/workloadIdentityPools/github-pool/providers/github-provider
+          service_account: firebase-adminsdk-fbsvc@battle-islands-280805.iam.gserviceaccount.com
+
+      - name: FCM 토픽 푸시 보내기
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          messages=(
+            "A battle for the world's fate amid the 280805 tsunami"
+            "Lunchtime! Command your tank on the Battle Islands!"
+            "The 280805 tsunami is rising — ready for battle?"
+            "Quick match at noon? Enter Battle Islands 280805!"
+            "Aim, wind, fire! Claim victory on the islands today."
+            "New tactical challenge awaits in Battle Islands 280805!"
+            "Take a break and fire a shot in Battle Islands 280805!"
+          )
+          doy=$(TZ=Asia/Seoul date +%j)
+          idx=$(( (10#$doy - 1) % 7 ))
+          body_text="${messages[$idx]}"
+          validate=false
+          if [ "${DRY_RUN:-false}" = "true" ]; then validate=true; fi
+          payload=$(jq -n --arg body "$body_text" --argjson validate "$validate" '{
+            validate_only: $validate,
+            message: {
+              topic: "battle_islands_daily_lunch",
+              notification: { title: "Battle Islands 280805", body: $body },
+              android: {
+                priority: "high",
+                ttl: "43200s",
+                notification: {
+                  channel_id: "battle_islands_lunch_v1",
+                  icon: "ic_stat_battle_islands",
+                  sound: "default"
+                }
+              }
+            }
+          }')
+          token=$(gcloud auth print-access-token)
+          code=$(curl -sS -o /tmp/fcm_resp.json -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" \
+            -H "Content-Type: application/json; charset=utf-8" \
+            -d "$payload" \
+            https://fcm.googleapis.com/v1/projects/battle-islands-280805/messages:send)
+          cat /tmp/fcm_resp.json; echo
+          echo "KST now: $(TZ=Asia/Seoul date '+%F %T') / message #$idx / validate_only=$validate / HTTP $code"
+          if [ "$code" != "200" ]; then exit 1; fi
