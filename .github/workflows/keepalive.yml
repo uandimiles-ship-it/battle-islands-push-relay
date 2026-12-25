@@ -3,7 +3,7 @@
 # GitHub Actions 60일 무활동 자동 중지 방지용으로 매월 1일 00:00 UTC에 빈 커밋으로 활동을 유지한다.
 on:
   schedule:
-    - cron: '0 0 1 * *'
+    - cron: '17 3 1 * *'
   workflow_dispatch:
 
 permissions:
